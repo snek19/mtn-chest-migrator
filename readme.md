@@ -1,6 +1,6 @@
-# MNT Blueprint Processor (Client-Only)
+# MTN Blueprint Processor (Client-Only)
 
-A single-file HTML tool to decode, clean, and re-encode Factorio blueprint strings for the [MNT Factorio Mod](https://mods.factorio.com/mod/MtnFortressAddons). No server or installation required—just open in any modern browser.
+A single-file HTML tool to decode, clean, and re-encode Factorio blueprint strings for the [MTN Factorio Mod](https://mods.factorio.com/mod/MtnFortressAddons). No server or installation required—just open in any modern browser.
 
 ---
 
