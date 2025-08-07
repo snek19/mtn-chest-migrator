@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8">
+  <title>MNT Blueprint Processor (Client-Only)</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <style>
+    body {
+      background: #2a3338;
+      color: #f0f0f0;
+      font-family: Arial, sans-serif;
+      margin: 0;
+      padding: 20px;
+    }
+
+    .container {
+      max-width: 800px;
+      margin: auto;
+      background: #374147;
+      padding: 20px;
+      border-radius: 8px;
+    }
+
+    h1 {
+      color: #00aed1;
+      margin-bottom: 1em;
+    }
+
+    textarea {
+      width: 100%;
+      box-sizing: border-box;
+      background: #2e3740;
+      border: 1px solid #1f262c;
+      color: #e0e0e0;
+      font-family: monospace;
+      padding: 10px;
+      border-radius: 4px;
+      resize: vertical;
+    }
+
+    .section {
+      margin-bottom: 1.5em;
+    }
+
+    .explanation {
+      background: #2f3a42;
+      padding: 10px;
+      border-radius: 4px;
+      margin-bottom: 0.5em;
+      font-size: 0.9em;
+      line-height: 1.4;
+    }
+
+    .explanation code {
+      background: #26313a;
+      padding: 2px 4px;
+      border-radius: 3px;
+    }
+
+    button {
+      background: #00aed1;
+      border: none;
+      padding: 10px 20px;
+      color: white;
+      font-size: 1em;
+      border-radius: 4px;
+      cursor: pointer;
+    }
+
+    button:hover {
+      background: #008ca1;
+    }
+  </style>
+</head>
+
+<body>
+  <div class="container">
+    <h1>MNT Blueprint Processor (Client-Only)</h1>
+
+    <div class="section">
+      <h2>1. Encoded Blueprint String</h2>
+      <textarea id="inputBlueprint" rows="6" placeholder="Paste your encoded blueprint string here…"></textarea>
+    </div>
+
+    <div class="section">
+      <h2>2. Chest Config (JSON)</h2>
+      <div class="explanation">
+        <strong>How the config works:</strong><br>
+        - Each top-level key is the chest’s internal name (e.g. <code>"iron-chest"</code>), matching
+        <code>entity.name</code> in the blueprint JSON.<br>
+        - <code>removeDefault</code>: any <code>bar</code> value equal to this number is <em>removed entirely</em>
+        (useful to drop vanilla slot limits).<br>
+        - <code>overrides</code>: a map of specific existing <code>bar</code> values to new values (useful when
+        migrating non-default limits).<br>
+        <br>
+        <strong>---<code>bar</code> is chest limit! ---</strong>
+        <br>
+        <strong>Example:</strong>
+        <pre><code>{
+  "steel-chest": {
+    "removeDefault": 48,        /* removes chests that have limit of 48 */
+    "overrides": {
+      "38": 30                  /* changes steel chest that has limit 38 to 30 */
+    }
+  }
+}
+    </code></pre>
+      </div>
+      <textarea id="inputConfig" rows="10">
+{
+  "iron-chest":      { "removeDefault": 32 },
+  "wooden-chest":    { "removeDefault": 16 },
+  "steel-chest":     { "removeDefault": 48, "overrides": { "38": 39 } },
+  "storage-chest":   { "removeDefault": 48 },
+  "active-provider-chest":  { "removeDefault": 48 },
+  "passive-provider-chest": { "removeDefault": 48 },
+  "requester-chest":         { "removeDefault": 48 },
+  "buffer-chest":            { "removeDefault": 48 }
+}
+  </textarea>
+    </div>
+
+    <button id="processBtn">Process Blueprint</button>
+
+    <div class="section">
+      <h2>3. Processed Output</h2>
+      <textarea id="outputBlueprint" rows="6" readonly
+        placeholder="Your processed encoded string will appear here…"></textarea>
+    </div>
+  </div>
+
+  <!-- Load Pako first -->
+  <script src="https://cdn.jsdelivr.net/npm/pako@2.1.0/dist/pako.min.js"></script>
+  <script>
+    function b64ToUint8(str) {
+      const bin = atob(str);
+      const arr = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+      return arr;
+    }
+    function uint8ToB64(u8) {
+      let bin = '';
+      for (let i = 0; i < u8.length; i++) bin += String.fromCharCode(u8[i]);
+      return btoa(bin);
+    }
+
+    function extract(bpString) {
+      if (!bpString || bpString.length < 3) throw Error('Blueprint too short');
+      const compressed = b64ToUint8(bpString.substring(1));
+      const jsonBytes = pako.inflate(compressed);
+      const text = new TextDecoder().decode(jsonBytes);
+      return JSON.parse(text);
+    }
+
+    function intract(obj) {
+      const text = JSON.stringify(obj);
+      const deflated = pako.deflate(new TextEncoder().encode(text));
+      return '0' + uint8ToB64(deflated);
+    }
+
+    function cleanData(obj, cfg) {
+      if (Array.isArray(obj)) return obj.map(o => cleanData(o, cfg));
+      if (obj && typeof obj === 'object') {
+        const out = {};
+        for (const [key, val] of Object.entries(obj)) {
+          if (key === 'bar' && typeof obj.name === 'string') {
+            const rule = cfg[obj.name];
+            if (rule) {
+              if (rule.overrides && rule.overrides[val] !== undefined) {
+                out.bar = rule.overrides[val];
+                continue;
+              }
+              if (rule.removeDefault === val) continue;
+            }
+          }
+          out[key] = cleanData(val, cfg);
+        }
+        return out;
+      }
+      return obj;
+    }
+
+    document.getElementById('processBtn').onclick = () => {
+      const inBp = document.getElementById('inputBlueprint').value.trim();
+      let cfg;
+      try {
+        cfg = JSON.parse(document.getElementById('inputConfig').value);
+      } catch (e) {
+        return alert('Config JSON invalid:\n' + e.message);
+      }
+      let result;
+      try {
+        const decoded = extract(inBp);
+        const cleaned = cleanData(decoded, cfg);
+        result = intract(cleaned);
+      } catch (err) {
+        return alert('Error: ' + err.message);
+      }
+      document.getElementById('outputBlueprint').value = result;
+    };
+  </script>
+</body>
+
+</html>
